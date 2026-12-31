@@ -59,11 +59,9 @@ data class DiffConfig(
 )
 
 data class TeamPreset(
-    val id: String,
     val name: String,
     val shortName: String,
-    val primary: Int,
-    val secondary: Int
+    val primary: Int
 )
 
 data class Particle(
@@ -80,134 +78,137 @@ data class Particle(
 
 class StadiumSoundEngine {
     private val sampleRate = 22050
+    @Volatile private var isPlaying = false
 
     fun play(type: String, enabled: Boolean) {
-        if (!enabled) return
+        if (!enabled || isPlaying) return
+        isPlaying = true
         Thread {
+            var track: AudioTrack? = null
             try {
                 val samples = when (type) {
                     "whistle" -> genWhistle()
                     "kick" -> genKick()
-                    "net" -> genNetSwish()
                     "post" -> genPostClang()
-                    "goal" -> genGoalRoar()
-                    "miss" -> genCrowdGroan()
+                    "goal" -> genStadiumGoalHornAndChant()
+                    "miss" -> genMissHorn()
                     "ui" -> genUiClick()
-                    else -> return@Thread
+                    else -> null
                 }
-                val track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_GAME)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(samples.size * 2)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .build()
-                track.write(samples, 0, samples.size)
-                track.play()
-                Thread.sleep((samples.size * 1000L / sampleRate) + 60L)
-                track.release()
+                if (samples != null) {
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_GAME)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(samples.size * 2)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+                    track.write(samples, 0, samples.size)
+                    track.play()
+                    Thread.sleep((samples.size * 1000L / sampleRate) + 40L)
+                }
             } catch (_: Exception) {
+            } finally {
+                try {
+                    track?.stop()
+                    track?.release()
+                } catch (_: Exception) {
+                }
+                isPlaying = false
             }
         }.start()
     }
 
     private fun genUiClick(): ShortArray {
-        val n = (sampleRate * 0.05).toInt()
+        val n = (sampleRate * 0.045).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val env = exp(-t * 65.0)
-            (sin(2.0 * PI * 920.0 * t) * env * 11000.0).toInt().toShort()
+            val env = exp(-t * 70.0)
+            (sin(2.0 * PI * 880.0 * t) * env * 10000.0).toInt().toShort()
         }
     }
 
     private fun genWhistle(): ShortArray {
-        val n = (sampleRate * 0.36).toInt()
+        val n = (sampleRate * 0.32).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val env = min(1.0, t / 0.02) * min(1.0, (0.36 - t) / 0.04)
-            val trill = 1.0 + 0.035 * sin(2.0 * PI * 38.0 * t)
-            val s1 = sin(2.0 * PI * 2760.0 * trill * t)
-            val s2 = sin(2.0 * PI * 2910.0 * trill * t)
-            ((s1 + s2) * 0.5 * env * 13500.0).toInt().toShort()
+            val env = min(1.0, t / 0.02) * min(1.0, (0.32 - t) / 0.04)
+            val trill = 1.0 + 0.032 * sin(2.0 * PI * 36.0 * t)
+            val s1 = sin(2.0 * PI * 2780.0 * trill * t)
+            val s2 = sin(2.0 * PI * 2920.0 * trill * t)
+            ((s1 + s2) * 0.5 * env * 13000.0).toInt().toShort()
         }
     }
 
     private fun genKick(): ShortArray {
-        val n = (sampleRate * 0.16).toInt()
-        val rnd = Random(42)
+        val n = (sampleRate * 0.14).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val freq = 145.0 * exp(-t * 22.0) + 42.0
+            val freq = 155.0 * exp(-t * 25.0) + 42.0
             val thump = sin(2.0 * PI * freq * t) * exp(-t * 24.0)
-            val slap = (rnd.nextDouble() * 2.0 - 1.0) * exp(-t * 75.0) * 0.45
-            ((thump + slap) * 24000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
-        }
-    }
-
-    private fun genNetSwish(): ShortArray {
-        val n = (sampleRate * 0.34).toInt()
-        val rnd = Random(11)
-        var lp = 0.0
-        return ShortArray(n) { i ->
-            val t = i.toDouble() / sampleRate
-            val white = rnd.nextDouble() * 2.0 - 1.0
-            lp = lp * 0.72 + white * 0.28
-            val hp = white - lp
-            val env = sin(min(1.0, t / 0.06) * PI * 0.5) * exp(-t * 8.5)
-            (hp * env * 19000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
+            (thump * 23000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
         }
     }
 
     private fun genPostClang(): ShortArray {
-        val n = (sampleRate * 0.58).toInt()
+        val n = (sampleRate * 0.48).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val m1 = sin(2.0 * PI * 395.0 * t) * exp(-t * 5.2)
-            val m2 = sin(2.0 * PI * 842.0 * t) * exp(-t * 7.5) * 0.65
-            val m3 = sin(2.0 * PI * 1490.0 * t) * exp(-t * 11.0) * 0.4
-            ((m1 + m2 + m3) * 16500.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
+            val m1 = sin(2.0 * PI * 410.0 * t) * exp(-t * 5.8)
+            val m2 = sin(2.0 * PI * 865.0 * t) * exp(-t * 8.0) * 0.6
+            val m3 = sin(2.0 * PI * 1520.0 * t) * exp(-t * 12.0) * 0.35
+            ((m1 + m2 + m3) * 16000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
         }
     }
 
-    private fun genGoalRoar(): ShortArray {
-        val n = (sampleRate * 1.35).toInt()
-        val rnd = Random(99)
-        var b1 = 0.0
-        var b2 = 0.0
+    // Authentic Stadium Brass Goal Horn + Rhythmic Crowd Clap/Chant (Zero ocean-wave noise!)
+    private fun genStadiumGoalHornAndChant(): ShortArray {
+        val n = (sampleRate * 1.15).toInt()
+        val rnd = Random(123)
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val noise = rnd.nextDouble() * 2.0 - 1.0
-            b1 = 0.92 * b1 + 0.08 * noise
-            b2 = 0.76 * b2 + 0.24 * noise
-            val crowd = (b2 - b1) * 2.6 + b1 * 0.9
-            val swell = min(1.0, t / 0.14) * exp(-max(0.0, t - 0.55) * 1.6)
-            val horn = sin(2.0 * PI * 220.0 * t) * 0.12 * exp(-max(0.0, t - 0.2) * 2.5)
-            ((crowd * swell + horn) * 22000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
+
+            // Two-blast stadium goal horn (0.0-0.32s and 0.38-0.95s)
+            val blast1 = if (t < 0.32) sin(min(1.0, t / 0.03) * PI * 0.5) * min(1.0, (0.32 - t) / 0.04) else 0.0
+            val blast2 = if (t in 0.38..0.98) sin(min(1.0, (t - 0.38) / 0.04) * PI * 0.5) * exp(-max(0.0, t - 0.72) * 4.5) else 0.0
+            val hornEnv = blast1 * 0.8 + blast2
+
+            // Rich brass chord (D3 + A3 + F#4)
+            val h1 = sin(2.0 * PI * 146.83 * t) + 0.55 * sin(2.0 * PI * 293.66 * t) + 0.3 * sin(2.0 * PI * 440.0 * t)
+            val h2 = sin(2.0 * PI * 220.0 * t) * 0.65 + sin(2.0 * PI * 369.99 * t) * 0.45
+            val horn = (h1 + h2) * 0.38 * hornEnv
+
+            // Rhythmic stadium crowd claps (4 sharp beats)
+            val beatPos = (t * 4.2) % 1.0
+            val clapEnv = exp(-beatPos * 28.0) * min(1.0, t / 0.05) * exp(-max(0.0, t - 0.85) * 3.0)
+            val clap = (rnd.nextDouble() * 2.0 - 1.0) * clapEnv * 0.45
+
+            // Crowd stadium chant melody ("O-le! O-le!")
+            val chantFreq = if ((t * 4.2).toInt() % 2 == 0) 392.0 else 440.0
+            val chant = sin(2.0 * PI * chantFreq * t) * 0.22 * clapEnv
+
+            ((horn + clap + chant) * 19500.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
         }
     }
 
-    private fun genCrowdGroan(): ShortArray {
-        val n = (sampleRate * 0.75).toInt()
-        val rnd = Random(77)
-        var lp = 0.0
+    private fun genMissHorn(): ShortArray {
+        val n = (sampleRate * 0.45).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / sampleRate
-            val noise = rnd.nextDouble() * 2.0 - 1.0
-            lp = 0.88 * lp + 0.12 * noise
-            val pitch = 195.0 - t * 85.0
-            val oooh = sin(2.0 * PI * pitch * t) * 0.35 + lp * 1.4
-            val env = min(1.0, t / 0.1) * exp(-t * 2.6)
-            (oooh * env * 17000.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
+            val freq = 195.0 - t * 115.0
+            val env = min(1.0, t / 0.02) * exp(-t * 4.8)
+            val tone = sin(2.0 * PI * freq * t) + 0.4 * sin(2.0 * PI * freq * 1.5 * t)
+            (tone * env * 12500.0).coerceIn(-32000.0, 32000.0).toInt().toShort()
         }
     }
 }
@@ -255,14 +256,9 @@ class PenaltyArenaView(context: Context) : View(context) {
         DiffConfig("legend", "EFSANE", 0.92f, 1.15f, 0.74f, 40, Color.parseColor("#FB7185"))
     )
 
-    private val teamPresets = listOf(
-        TeamPreset("red", "KIRMIZI TAKIM", "KRM", Color.parseColor("#EF4444"), Color.WHITE),
-        TeamPreset("blue", "MAVİ TAKIM", "MAV", Color.parseColor("#3B82F6"), Color.WHITE),
-        TeamPreset("green", "YEŞİL TAKIM", "YŞL", Color.parseColor("#10B981"), Color.parseColor("#064E3B")),
-        TeamPreset("orange", "TURUNCU TAKIM", "TRN", Color.parseColor("#F97316"), Color.parseColor("#1E293B")),
-        TeamPreset("purple", "MOR TAKIM", "MOR", Color.parseColor("#A855F7"), Color.WHITE),
-        TeamPreset("white", "BEYAZ TAKIM", "BYZ", Color.parseColor("#F8FAFC"), Color.parseColor("#0F172A"))
-    )
+    // Fixed Red vs Blue Teams for 2-Player Mode
+    private val team1 = TeamPreset("KIRMIZI TAKIM", "KRM", Color.parseColor("#EF4444"))
+    private val team2 = TeamPreset("MAVİ TAKIM", "MAV", Color.parseColor("#3B82F6"))
 
     // Logical 466x466 Watch Geometry
     private val W = 466f
@@ -278,16 +274,13 @@ class PenaltyArenaView(context: Context) : View(context) {
 
     // Game & Mode State
     private var gameMode = "SOLO" // SOLO, VERSUS
-    private var state = "AIMING"  // AIMING, CHARGING, SHOOTING, RESULT
-    private var modal = "NONE"    // NONE, SHOP, SETTINGS, TEAM_PICK, MATCH_OVER, CONFIRM_RESET
+    private var state = "AIMING"  // AIMING, CHARGING, SHOOTING, RESULT, OVER
+    private var modal = "NONE"    // NONE, SHOP, SETTINGS, MATCH_OVER, CONFIRM_RESET
     private var shopTab = "BOOTS"
     private var shopScrollIndex = 0
 
     // 2-Player FIFA Shootout State
-    private var pickStep = 1 // 1 = Team 1 picking, 2 = Team 2 picking
-    private var team1 = teamPresets[0]
-    private var team2 = teamPresets[1]
-    private var activeShooter = 1 // 1 or 2
+    private var activeShooter = 1 // 1 = Red, 2 = Blue
     private val t1History = mutableListOf<Boolean>()
     private val t2History = mutableListOf<Boolean>()
     private var winnerText = ""
@@ -339,10 +332,10 @@ class PenaltyArenaView(context: Context) : View(context) {
     private var resultTimer = 0f
 
     private val particles = mutableListOf<Particle>()
-    private val crowd = List(84) { i ->
-        val row = i / 28
-        val colIdx = i % 28
-        val a = PI.toFloat() + (colIdx / 27f) * PI.toFloat()
+    private val crowd = List(72) { i ->
+        val row = i / 24
+        val colIdx = i % 24
+        val a = PI.toFloat() + (colIdx / 23f) * PI.toFloat()
         val d = 166f + row * 13f
         val cols = intArrayOf(
             Color.parseColor("#EF4444"),
@@ -385,15 +378,6 @@ class PenaltyArenaView(context: Context) : View(context) {
     private val confirmYesRect = RectF(112f, 250f, 224f, 292f)
     private val confirmNoRect = RectF(242f, 250f, 354f, 292f)
 
-    // Team Picker Rects (6 teams in 2x3 grid)
-    private val teamGridRects = List(6) { idx ->
-        val col = idx % 2
-        val row = idx / 2
-        val l = 98f + col * 138f
-        val t = 136f + row * 72f
-        RectF(l, t, l + 132f, t + 60f)
-    }
-
     // Match Over Rects
     private val rematchRect = RectF(108f, 288f, 228f, 330f)
     private val soloBackRect = RectF(238f, 288f, 358f, 330f)
@@ -434,25 +418,21 @@ class PenaltyArenaView(context: Context) : View(context) {
         }
     }
 
-    private fun startVersusPicker() {
-        pickStep = 1
-        modal = "TEAM_PICK"
-        soundEngine.play("ui", soundOn)
-    }
-
     private fun beginVersusMatch() {
         gameMode = "VERSUS"
         t1History.clear()
         t2History.clear()
         activeShooter = 1
+        particles.clear()
         resetBallAndKeeper()
         modal = "NONE"
         soundEngine.play("whistle", soundOn)
-        showBanner("SIRA: ${team1.name}", "1. Penaltı • Saati ver!", team1.primary)
+        showBanner("SIRA: KIRMIZI TAKIM", "1. Penaltı • Saati ver!", team1.primary)
     }
 
     private fun resetBallAndKeeper() {
         state = "AIMING"
+        resultTimer = 0f
         ballX = spotX
         ballY = spotY
         ballR = 17f
@@ -483,7 +463,7 @@ class PenaltyArenaView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 if (btnModeRect.contains(x, y)) {
                     if (gameMode == "SOLO") {
-                        startVersusPicker()
+                        beginVersusMatch()
                     } else {
                         gameMode = "SOLO"
                         resetBallAndKeeper()
@@ -551,37 +531,9 @@ class PenaltyArenaView(context: Context) : View(context) {
             return
         }
 
-        if (modal == "TEAM_PICK") {
-            if (btnCloseRect.contains(x, y)) {
-                modal = "NONE"
-                soundEngine.play("ui", soundOn)
-                return
-            }
-            teamGridRects.forEachIndexed { idx, r ->
-                if (r.contains(x, y)) {
-                    val chosen = teamPresets[idx]
-                    if (pickStep == 1) {
-                        team1 = chosen
-                        pickStep = 2
-                        soundEngine.play("ui", soundOn)
-                        buzz(25)
-                    } else {
-                        if (chosen.id == team1.id) {
-                            buzz(40)
-                            return
-                        }
-                        team2 = chosen
-                        beginVersusMatch()
-                    }
-                    return
-                }
-            }
-            return
-        }
-
         if (modal == "MATCH_OVER") {
             if (rematchRect.contains(x, y)) {
-                startVersusPicker()
+                beginVersusMatch()
                 return
             }
             if (soloBackRect.contains(x, y)) {
@@ -691,9 +643,9 @@ class PenaltyArenaView(context: Context) : View(context) {
 
         soundEngine.play("kick", soundOn)
         buzz(28)
-        spawnParticles(spotX, spotY + 6f, boot.particle, 18)
+        spawnParticles(spotX, spotY + 6f, boot.particle, 14)
 
-        // In VERSUS mode: exact 50% keeper save chance!
+        // Exact 50% keeper save chance in 2-Player mode
         val isVersus = gameMode == "VERSUS"
         val readChance = if (isVersus) 0.50f else currentDiff().readChance
         val reachMult = if (isVersus) 0.98f else currentDiff().reach
@@ -706,7 +658,6 @@ class PenaltyArenaView(context: Context) : View(context) {
                 else -> 0
             }
         } else {
-            // Dive wrong way intentionally so 50% chance stays pure and fair
             when {
                 targetX < CX - 20f -> listOf(0, 1).random()
                 targetX > CX + 20f -> listOf(-1, 0).random()
@@ -734,7 +685,6 @@ class PenaltyArenaView(context: Context) : View(context) {
     }
 
     private fun evaluateOutcome() {
-        val boot = currentBoot()
         val reachMult = if (gameMode == "VERSUS") 0.98f else currentDiff().reach
 
         val hitLeft = abs(ballX - goalL) < 9.5f && ballY in (goalT - 5f)..(goalB + 4f)
@@ -746,7 +696,7 @@ class PenaltyArenaView(context: Context) : View(context) {
             buzz(65)
             shakeMag = 10f
             flashColor = Color.parseColor("#FFBE0B"); flashAlpha = 0.28f
-            spawnParticles(ballX, ballY, "spark", 24)
+            spawnParticles(ballX, ballY, "spark", 18)
             hasRebound = true
             rebVx = (if (ballX < CX) 1f else -1f) * 155f
             rebVy = 165f
@@ -766,7 +716,7 @@ class PenaltyArenaView(context: Context) : View(context) {
             soundEngine.play("miss", soundOn)
             buzz(55)
             shakeMag = 6f
-            spawnParticles(ballX, ballY, "spark", 20)
+            spawnParticles(ballX, ballY, "spark", 16)
             hasRebound = true
             rebVx = (if (keeperDiveDir != 0) keeperDiveDir.toFloat() else 1f) * 170f
             rebVy = 140f
@@ -775,7 +725,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         }
 
         // GOOOOL!
-        soundEngine.play("net", soundOn)
         soundEngine.play("goal", soundOn)
         buzz(95)
         shakeMag = 9f
@@ -798,8 +747,8 @@ class PenaltyArenaView(context: Context) : View(context) {
                 streak++
                 coins += earned
                 saveProgress()
-                spawnParticles(ballX, ballY, "confetti", 36)
-                spawnParticles(ballX, ballY, boot.particle, 20)
+                spawnParticles(ballX, ballY, "confetti", 26)
+                spawnParticles(ballX, ballY, boot.particle, 14)
                 showBanner(title, "+$earned Altın", Color.parseColor("#00F5A0"))
             } else {
                 streak = 0
@@ -807,20 +756,19 @@ class PenaltyArenaView(context: Context) : View(context) {
                 showBanner(title, fallbackSub, Color.parseColor("#FF3B5C"))
             }
             state = "RESULT"
-            resultTimer = 1.55f
+            resultTimer = 1.5f
         } else {
-            // 2-Player FIFA Shootout Logic
             val shooterTeam = if (activeShooter == 1) team1 else team2
             if (activeShooter == 1) t1History.add(scored) else t2History.add(scored)
 
             if (scored) {
-                spawnParticles(ballX, ballY, "confetti", 38)
+                spawnParticles(ballX, ballY, "confetti", 28)
                 showBanner("${shooterTeam.shortName}: $title", "Skor: ${t1History.count { it }} - ${t2History.count { it }}", shooterTeam.primary)
             } else {
                 showBanner("${shooterTeam.shortName}: $title", "Skor: ${t1History.count { it }} - ${t2History.count { it }}", Color.parseColor("#94A3B8"))
             }
             state = "RESULT"
-            resultTimer = 1.65f
+            resultTimer = 1.55f
         }
     }
 
@@ -830,7 +778,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         val k1 = t1History.size
         val k2 = t2History.size
 
-        // Check FIFA Regulation 5-kick & Sudden Death Win Conditions
         if (k1 <= 5 && k2 <= 5) {
             val rem1 = 5 - k1
             val rem2 = 5 - k2
@@ -848,7 +795,6 @@ class PenaltyArenaView(context: Context) : View(context) {
                 return
             }
         } else {
-            // Sudden Death (after 5 kicks each, both teams must have taken equal kicks)
             if (k1 == k2 && s1 != s2) {
                 val win = if (s1 > s2) team1 else team2
                 finishVersusMatch(win, "Seri Penaltılar: $s1 - $s2")
@@ -856,25 +802,26 @@ class PenaltyArenaView(context: Context) : View(context) {
             }
         }
 
-        // Switch Shooter
         activeShooter = if (activeShooter == 1) 2 else 1
         val nextTeam = if (activeShooter == 1) team1 else team2
         val roundNum = if (activeShooter == 1) k1 + 1 else k2 + 1
-        val roundLabel = if (roundNum > 5) "Uzatma Penaltısı #$roundNum" else "$roundNum. Penaltı"
+        val roundLabel = if (roundNum > 5) "Uzatma #$roundNum" else "$roundNum. Penaltı"
         resetBallAndKeeper()
         soundEngine.play("whistle", soundOn)
         showBanner("SIRA: ${nextTeam.name}", "$roundLabel • Saati ver!", nextTeam.primary)
     }
 
     private fun finishVersusMatch(winner: TeamPreset, sub: String) {
+        // CRITICAL: Stop result state immediately so this never loops!
+        state = "OVER"
+        resultTimer = 0f
+        bannerAlpha = 0f
         winnerText = "${winner.name} ŞAMPİYON!"
         winnerSub = sub
         winnerColor = winner.primary
         modal = "MATCH_OVER"
-        soundEngine.play("whistle", soundOn)
         soundEngine.play("goal", soundOn)
-        buzz(120)
-        spawnParticles(CX, CY, "confetti", 50)
+        buzz(110)
     }
 
     private fun showBanner(t: String, s: String, c: Int) {
@@ -882,6 +829,7 @@ class PenaltyArenaView(context: Context) : View(context) {
     }
 
     private fun spawnParticles(x: Float, y: Float, type: String, count: Int) {
+        if (particles.size > 110) return
         repeat(count) { i ->
             val a = Random.nextFloat() * PI.toFloat() * 2f
             val sp = 35f + Random.nextFloat() * 145f
@@ -902,7 +850,7 @@ class PenaltyArenaView(context: Context) : View(context) {
             particles.add(
                 Particle(
                     x, y, cos(a) * sp, sin(a) * sp,
-                    1f, 1.15f + Random.nextFloat() * 0.8f, col,
+                    1f, 1.2f + Random.nextFloat() * 0.8f, col,
                     if (type == "heart") 5f else 3.6f,
                     type == "heart"
                 )
@@ -929,9 +877,9 @@ class PenaltyArenaView(context: Context) : View(context) {
             ballSpin += (12f + abs(curl) * 18f) * dt
 
             ballTrail.add(Pair(ballX, ballY))
-            if (ballTrail.size > 9) ballTrail.removeAt(0)
+            if (ballTrail.size > 8) ballTrail.removeAt(0)
 
-            if (Random.nextFloat() < 0.85f) {
+            if (Random.nextFloat() < 0.75f) {
                 val pType = if (currentBall().isPaw) "heart" else currentBoot().particle
                 spawnParticles(ballX, ballY, pType, 1)
             }
@@ -1015,7 +963,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         when (modal) {
             "SHOP" -> drawShopModal(canvas)
             "SETTINGS" -> drawSettingsModal(canvas)
-            "TEAM_PICK" -> drawTeamPickModal(canvas)
             "MATCH_OVER" -> drawMatchOverModal(canvas)
             "CONFIRM_RESET" -> drawConfirmResetModal(canvas)
         }
@@ -1025,31 +972,26 @@ class PenaltyArenaView(context: Context) : View(context) {
     }
 
     private fun drawStadium(c: Canvas) {
-        // Rich Night Sky Gradient
         paint.shader = RadialGradient(CX, 95f, 260f, Color.parseColor("#173463"), Color.parseColor("#030712"), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W, H, paint)
         paint.shader = null
 
-        // Stadium Floodlight Beams
         paint.color = Color.argb(22, 186, 230, 253)
         val beamL = Path().apply { moveTo(75f, 85f); lineTo(165f, goalB); lineTo(255f, goalB); close() }
         val beamR = Path().apply { moveTo(W - 75f, 85f); lineTo(W - 165f, goalB); lineTo(W - 255f, goalB); close() }
         c.drawPath(beamL, paint)
         c.drawPath(beamR, paint)
 
-        // Floodlight Towers
         paint.color = Color.parseColor("#E0F2FE")
         c.drawCircle(75f, 85f, 5f, paint)
         c.drawCircle(W - 75f, 85f, 5f, paint)
 
-        // Stadium Upper Roof Rim
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 5f
         paint.color = Color.argb(90, 56, 189, 248)
         c.drawArc(42f, 58f, W - 42f, 260f, 185f, 170f, false, paint)
         paint.style = Paint.Style.FILL
 
-        // Animated Crowd + Waving Scarves
         val isGoalCeleb = state == "RESULT" && bannerColor != Color.parseColor("#FF3B5C") && bannerColor != Color.parseColor("#94A3B8")
         val jump = if (isGoalCeleb) 6.5f else 1.4f
         crowd.forEachIndexed { i, (fx, fy, col) ->
@@ -1065,14 +1007,12 @@ class PenaltyArenaView(context: Context) : View(context) {
         }
         paint.alpha = 255
 
-        // Glowing Advertising Boards
         val top = goalB - 4f
         paint.color = Color.parseColor("#0F172A")
         c.drawRect(36f, top - 9f, W - 36f, top, paint)
         paint.color = if (gameMode == "VERSUS") (if (activeShooter == 1) team1.primary else team2.primary) else Color.parseColor("#00F5A0")
         c.drawRect(44f, top - 6f, W - 44f, top - 3f, paint)
 
-        // Pitch Grass Stripes
         paint.shader = LinearGradient(0f, top, 0f, H, Color.parseColor("#115E3B"), Color.parseColor("#093620"), Shader.TileMode.CLAMP)
         c.drawRect(0f, top, W, H, paint)
         paint.shader = null
@@ -1080,7 +1020,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         paint.color = Color.argb(15, 255, 255, 255)
         for (i in 0..5 step 2) c.drawRect(0f, top + i * 38f, W, top + (i + 1) * 38f, paint)
 
-        // Penalty Box & D-Arc
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2.5f
         paint.color = Color.argb(155, 255, 255, 255)
@@ -1092,7 +1031,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         c.drawArc(CX - 54f, 326f, CX + 54f, 382f, 180f, 180f, false, paint)
         paint.style = Paint.Style.FILL
 
-        // Penalty Spot
         paint.color = Color.argb(225, 255, 255, 255)
         c.drawOval(spotX - 9f, spotY + 4f, spotX + 9f, spotY + 12f, paint)
     }
@@ -1101,7 +1039,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         paint.color = Color.argb(105, 0, 0, 0)
         c.drawRect(goalL, goalT, goalR, goalB, paint)
 
-        // Dynamic Ripple Net
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.25f
         paint.color = Color.argb(85, 226, 232, 240)
@@ -1120,7 +1057,6 @@ class PenaltyArenaView(context: Context) : View(context) {
             c.drawLine(goalL, baseY + wave, goalR, baseY + wave, paint)
         }
 
-        // Goal Frame Posts
         paint.strokeWidth = 7.5f
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = Color.WHITE
@@ -1212,7 +1148,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         val skin = currentBall()
         val boot = currentBoot()
 
-        // Motion Trail
         if (state == "SHOOTING" && ballTrail.size > 1) {
             ballTrail.forEachIndexed { idx, (tx, ty) ->
                 val ratio = (idx + 1f) / ballTrail.size
@@ -1317,24 +1252,20 @@ class PenaltyArenaView(context: Context) : View(context) {
             paint.color = d.color
             c.drawText("ZORLUK: ${d.label}", CX, 66f, paint)
         } else {
-            // 2-Player FIFA Scoreboard HUD
             val s1 = t1History.count { it }
             val s2 = t2History.count { it }
             paint.color = Color.argb(228, 8, 13, 22)
             c.drawRoundRect(114f, 20f, 352f, 54f, 16f, 16f, paint)
 
-            // Team 1 Badge & Score
             paint.color = team1.primary
             c.drawCircle(134f, 37f, 8f, paint)
             paint.textSize = 12f
             paint.color = Color.WHITE
             c.drawText("${team1.shortName} $s1 - $s2 ${team2.shortName}", CX, 41f, paint)
 
-            // Team 2 Badge
             paint.color = team2.primary
             c.drawCircle(332f, 37f, 8f, paint)
 
-            // 5-Shot Penalty Dots for Both Teams
             drawPenaltyDots(c, t1History, 152f, 64f)
             drawPenaltyDots(c, t2History, 262f, 64f)
 
@@ -1353,7 +1284,6 @@ class PenaltyArenaView(context: Context) : View(context) {
             c.drawText(tip, CX, 388f, paint)
         }
 
-        // Bottom 3 Buttons: Mode | Shop | Settings
         drawBottomBtn(c, btnModeRect, if (gameMode == "SOLO") "2K Maç" else "Tek Mod", Color.parseColor("#00F5A0"))
         drawBottomBtn(c, btnShopRect, "Mağaza", Color.parseColor("#FFD166"))
         drawBottomBtn(c, btnSetRect, "Ayarlar", Color.parseColor("#38BDF8"))
@@ -1388,41 +1318,6 @@ class PenaltyArenaView(context: Context) : View(context) {
         c.drawText(text, r.centerX(), r.centerY() + 4f, paint)
     }
 
-    private fun drawTeamPickModal(c: Canvas) {
-        paint.color = Color.argb(250, 7, 11, 20)
-        c.drawCircle(CX, CY, 231f, paint)
-
-        paint.textAlign = Paint.Align.CENTER
-        paint.typeface = Typeface.DEFAULT_BOLD
-        paint.textSize = 15f
-        paint.color = Color.parseColor("#00F5A0")
-        c.drawText("2 KİŞİLİK MÜSABAKA", CX, 68f, paint)
-
-        paint.textSize = 12f
-        paint.color = if (pickStep == 1) Color.parseColor("#FBBF24") else Color.parseColor("#38BDF8")
-        val prompt = if (pickStep == 1) "1. Oyuncu Takımını Seçsin" else "2. Oyuncu Takımını Seçsin"
-        c.drawText(prompt, CX, 94f, paint)
-
-        paint.textSize = 10f
-        paint.color = Color.parseColor("#94A3B8")
-        c.drawText("5 Penaltı • Kaleci %50 • Uzatma Var", CX, 114f, paint)
-
-        teamPresets.forEachIndexed { idx, t ->
-            val r = teamGridRects[idx]
-            val locked = (pickStep == 2 && t.id == team1.id)
-            paint.color = if (locked) Color.parseColor("#1E293B") else t.primary
-            paint.alpha = if (locked) 95 else 235
-            c.drawRoundRect(r, 14f, 14f, paint)
-            paint.alpha = 255
-
-            paint.textSize = 11.5f
-            paint.color = if (locked) Color.GRAY else t.secondary
-            c.drawText(if (locked) "1. OYUNCU SEÇTİ" else t.name, r.centerX(), r.centerY() + 4f, paint)
-        }
-
-        drawCloseButton(c)
-    }
-
     private fun drawMatchOverModal(c: Canvas) {
         paint.color = Color.argb(250, 7, 11, 20)
         c.drawCircle(CX, CY, 231f, paint)
@@ -1444,10 +1339,9 @@ class PenaltyArenaView(context: Context) : View(context) {
         paint.color = Color.parseColor("#00F5A0")
         c.drawText(winnerSub, CX, 224f, paint)
 
-        // Score Summary
         paint.textSize = 11.5f
         paint.color = Color.parseColor("#94A3B8")
-        c.drawText("${team1.shortName}: ${t1History.count { it }}  |  ${team2.shortName}: ${t2History.count { it }}", CX, 250f, paint)
+        c.drawText("KRM: ${t1History.count { it }}  |  MAV: ${t2History.count { it }}", CX, 250f, paint)
 
         paint.color = Color.parseColor("#00F5A0")
         c.drawRoundRect(rematchRect, 18f, 18f, paint)
